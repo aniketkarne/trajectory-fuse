@@ -34,7 +34,7 @@ from typing import Any, Callable, Optional
 
 from ..guard import AgentFuse
 from ..types import Action
-from . import FrameworkNotInstalled, _hint
+from . import FrameworkNotInstalled, _hint, _preflight_raises
 
 __all__ = ["langgraph_middleware"]
 
@@ -100,7 +100,7 @@ def langgraph_middleware(
                 tool = _call_name(call)
                 args = extractor(call)
                 detection = fuse.check(tool, args)
-                if detection is not None and tool not in fuse.config.allowlist:
+                if _preflight_raises(fuse, tool, args, detection):
                     from ..exceptions import DeadlockDetected
 
                     raise DeadlockDetected(

@@ -197,10 +197,38 @@ class Chain(RecoveryPolicy):
 
     :class:`Chain` is a :class:`RecoveryPolicy` subclass — pass it to
     :class:`AgentFuse` exactly where you'd pass a policy.
+
+    The hook list is the **first positional argument**. As a plain
+    :func:`dataclasses.dataclass` subclass it would not be: inherited fields
+    (``on_direct_repeat`` … ``default_disposition``) come first in the
+    generated ``__init__``, so ``Chain([hook_a, hook_b])`` would bind the
+    list to ``on_direct_repeat`` and leave ``hooks`` empty — silently
+    disabling every hook. :meth:`__init__` is written by hand to keep the
+    documented call shape working.
     """
 
     hooks: List[RecoveryHook] = field(default_factory=list)
     default_disposition: Disposition = "raise"
+
+    def __init__(
+        self,
+        hooks: Optional[List[RecoveryHook]] = None,
+        default_disposition: Disposition = "raise",
+        *,
+        on_direct_repeat: Optional[RecoveryHook] = None,
+        on_n_cycle: Optional[RecoveryHook] = None,
+        on_stagnation: Optional[RecoveryHook] = None,
+        on_deadlock: Optional[RecoveryHook] = None,
+    ) -> None:
+        RecoveryPolicy.__init__(
+            self,
+            on_direct_repeat=on_direct_repeat,
+            on_n_cycle=on_n_cycle,
+            on_stagnation=on_stagnation,
+            on_deadlock=on_deadlock,
+            default_disposition=default_disposition,
+        )
+        self.hooks: List[RecoveryHook] = list(hooks or [])
 
     def resolve(self, action: Action, detection: Detection) -> Disposition:
         for fn in self.hooks:

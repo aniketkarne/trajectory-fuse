@@ -70,6 +70,72 @@ def _hint(extra: str) -> str:
     )
 
 
+def _repeat_within_tolerance(fuse, tool: str, args) -> bool:
+    """Return True when a would-be direct repeat is covered by ``allow_repeats``.
+
+    ``AgentFuse._is_allowed_repeat`` counts against ``self._actions[:-1]``,
+    which is right for :meth:`AgentFuse.observe` — the action has already
+    been appended by the time the detectors run — but drops the newest real
+    action when called from a preflight, where the candidate action is not in
+    the window at all. That off-by-one lets a preflight raise one call later
+    than :meth:`observe` would. This walks the full window instead, so a
+    preflight and the :meth:`observe` that follows it agree on the count.
+    """
+    from ..hashing import canonical_hash
+
+    thresholds = getattr(fuse, "_allow_repeats", None)
+    if thresholds is None:
+        thresholds = fuse.config.allow_repeats
+    limit = thresholds.get(tool)
+    if not limit:
+        return False
+
+    target = canonical_hash(args)
+    count = 1  # the candidate call itself
+    for prev in reversed(fuse.history):
+        if prev.tool != tool:
+            break
+        if canonical_hash(prev.args) != target:
+            break
+        count += 1
+    return count <= limit
+
+
+def _preflight_raises(fuse, tool: str, args, detection) -> bool:
+    """Return True when an adapter must raise :class:`DeadlockDetected`.
+
+    ``fuse.check`` runs the raw detectors and reports what *could* fire; it
+    does not apply the suppression seams that :meth:`AgentFuse.observe`
+    applies before raising. An adapter that raises on any non-``None``
+    detection therefore blocks calls the guard itself would have let through:
+    ``allow_repeats`` polling, ``progress_callback`` stagnation, and every
+    ``recovery_policy`` disposition.
+
+    Preflight stays side-effect free here. Seams that are pure configuration
+    (``allowlist``, ``allow_repeats``, the presence of a
+    ``progress_callback``) are evaluated directly. A ``recovery_policy`` is
+    *not* resolved — resolving it invokes host hooks, which preflight must
+    not do — but its presence means :meth:`observe` owns the decision, so
+    preflight defers rather than pre-empting it.
+    """
+    from ..types import DetectionKind
+
+    if detection is None:
+        return False
+    if tool in fuse.config.allowlist:
+        return False
+    # observe() resolves the policy before raising; a preflight that raised
+    # first would deny the host its decision point.
+    if getattr(fuse, "recovery_policy", None) is not None:
+        return False
+
+    if detection.kind == DetectionKind.DIRECT_REPEAT:
+        return not _repeat_within_tolerance(fuse, tool, args)
+    if detection.kind == DetectionKind.SEMANTIC_STAGNATION:
+        return fuse.config.progress_callback is None
+    return True
+
+
 def langgraph_middleware(fuse, *args, **kwargs):  # pragma: no cover - re-exported
     """Factory for the LangGraph middleware. Implemented in :mod:`.langgraph_adapter`."""
     from .langgraph_adapter import langgraph_middleware as _impl

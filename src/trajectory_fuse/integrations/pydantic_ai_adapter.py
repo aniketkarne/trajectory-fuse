@@ -29,7 +29,7 @@ from typing import Any, Callable, Optional
 
 from ..guard import AgentFuse
 from ..types import Action
-from . import FrameworkNotInstalled, _hint
+from . import FrameworkNotInstalled, _hint, _preflight_raises
 
 __all__ = ["pydantic_ai_middleware"]
 
@@ -66,11 +66,7 @@ def pydantic_ai_middleware(
     try:
         import pydantic_ai  # type: ignore  # noqa: F401
     except ImportError:
-        try:
-            # Older / alternative distribution name.
-            import pydantic_ai  # type: ignore  # noqa: F401
-        except ImportError:
-            raise FrameworkNotInstalled("pydantic-ai", _hint("pydantic-ai"))
+        raise FrameworkNotInstalled("pydantic-ai", _hint("pydantic-ai"))
 
     extractor_args = tool_to_args or _default_args_extractor
 
@@ -82,7 +78,7 @@ def pydantic_ai_middleware(
             tool = _call_name(call)
             args = extractor_args(call)
             detection = fuse.check(tool, args)
-            if detection is not None and tool not in fuse.config.allowlist:
+            if _preflight_raises(fuse, tool, args, detection):
                 from ..exceptions import DeadlockDetected
 
                 raise DeadlockDetected(
@@ -93,9 +89,9 @@ def pydantic_ai_middleware(
             """Post-call: record the observation through ``fuse``."""
             tool = _call_name(call)
             args = extractor_args(call)
-            success = _is_failure_result(result)
-            payload = result if not success else {"error": repr(result)}
-            fuse.observe(Action(tool=tool, args=args, result=payload, success=success))
+            failed = _is_failure_result(result)
+            payload = {"error": repr(result)} if failed else result
+            fuse.observe(Action(tool=tool, args=args, result=payload, success=not failed))
 
     return _PydanticAITrajectoryObserver()
 

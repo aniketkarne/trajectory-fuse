@@ -27,11 +27,22 @@ def _normalise(value: Any) -> Any:
 
     Anything else raises :class:`TypeError` so the caller sees a clear error
     rather than a silent hash mismatch.
+
+    Dict keys are canonicalised by ``(type name, repr)`` rather than coerced
+    with ``str()``. JSON object keys are strings, so a payload with a
+    non-string key cannot be represented as one — and ``str()`` would both
+    merge distinct keys (``{1: 'a', '1': 'b'}`` collapsing to one entry, so
+    one argument is silently lost) and make semantically different payloads
+    hash identically (``{1: 'x'}`` vs ``{'1': 'x'}``). A two-element key
+    keeps them distinct and keeps every entry.
     """
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, dict):
-        return {str(k): _normalise(v) for k, v in sorted(value.items(), key=lambda kv: repr(kv[0]))}
+        items = [
+            (_key_token(k), _normalise(v)) for k, v in value.items()
+        ]
+        return {token: v for token, v in sorted(items, key=lambda kv: kv[0])}
     if isinstance(value, (list, tuple)):
         return [_normalise(v) for v in value]
     if isinstance(value, (set, frozenset)):
@@ -39,6 +50,21 @@ def _normalise(value: Any) -> Any:
     raise TypeError(
         f"Cannot canonicalise value of type {type(value).__name__!r}: {value!r}"
     )
+
+
+def _key_token(key: Any) -> str:
+    """Return a canonical, collision-free JSON key for a dict key.
+
+    String keys are returned unchanged so that hashes of ordinary
+    all-string-key payloads stay byte-identical to previous releases —
+    recorded trajectories must keep replaying against the hashes they were
+    written with. Non-string keys get a ``\\x00``-prefixed type token, and a
+    string key that itself starts with ``\\x00`` is escaped so it can never
+    impersonate one.
+    """
+    if isinstance(key, str):
+        return "\x00s:" + key[1:] if key.startswith("\x00") else key
+    return f"\x00{type(key).__name__}:{key!r}"
 
 
 def canonical_hash(payload: Any) -> str:

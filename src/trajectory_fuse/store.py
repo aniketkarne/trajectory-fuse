@@ -118,7 +118,18 @@ class TrajectoryStore:
         if not self._initialised:
             self.initialise()
         extra_json = json.dumps(record.extra, default=str, ensure_ascii=False)
+        run_id = record.run_id or self._run_id
         with self._lock:
+            # The schema declares a FOREIGN KEY onto runs(run_id), but SQLite
+            # does not enforce foreign keys unless PRAGMA foreign_keys is on,
+            # so a record carrying a run_id this store never initialised would
+            # land as an orphan: readable via iter_records(run_id=...) but
+            # invisible to list_runs(), which reads the runs table. Ensure the
+            # parent row exists before inserting the child.
+            self._conn.execute(
+                "INSERT OR IGNORE INTO runs (run_id) VALUES (?)",
+                (run_id,),
+            )
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO trajectory (
@@ -128,7 +139,7 @@ class TrajectoryStore:
                 """,
                 (
                     record.sequence,
-                    record.run_id or self._run_id,
+                    run_id,
                     record.tool,
                     record.args_hash,
                     record.args_repr,
