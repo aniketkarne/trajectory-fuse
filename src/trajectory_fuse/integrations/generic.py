@@ -29,6 +29,7 @@ from typing import Any, Callable, Optional
 
 from ..guard import AgentFuse
 from ..types import Action
+from . import _preflight_raises
 
 __all__ = ["guard_scope", "observe_call", "make_observer"]
 
@@ -127,7 +128,7 @@ def observe_call(
         async def _async(*args, **kwargs):
             args_payload = {"args": args, "kwargs": kwargs}
             detection = fuse.check(tool_name, args_payload)
-            if detection is not None and tool_name not in fuse.config.allowlist:
+            if _preflight_raises(fuse, tool_name, args_payload, detection):
                 from ..exceptions import DeadlockDetected
                 raise DeadlockDetected(
                     detection.message, detection=detection, trajectory=fuse.history
@@ -155,7 +156,7 @@ def observe_call(
     def _sync(*args, **kwargs):
         args_payload = {"args": args, "kwargs": kwargs}
         detection = fuse.check(tool_name, args_payload)
-        if detection is not None and tool_name not in fuse.config.allowlist:
+        if _preflight_raises(fuse, tool_name, args_payload, detection):
             from ..exceptions import DeadlockDetected
             raise DeadlockDetected(
                 detection.message, detection=detection, trajectory=fuse.history
